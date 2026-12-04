@@ -25,3 +25,15 @@ test("stops retaining chunks after the body limit is exceeded", async () => {
   await assert.rejects(result, (error) => error.status === 413);
   assert.equal(request.resumed, true);
 });
+
+test("permits bearer authentication and exposes upload headers for CORS clients", () => {
+  const headers = {};
+  const response = { setHeader(name, value) { headers[name] = value; } };
+  createHttpHelpers({ corsOrigin: "*", maxBodyBytes: 8 }).securityHeaders(response);
+
+  assert.match(headers["Access-Control-Allow-Headers"], /(?:^|, )Authorization(?:,|$)/i);
+  assert.match(headers["Access-Control-Expose-Headers"], /x-goog-upload-url/i);
+  assert.match(headers["Access-Control-Expose-Headers"], /x-goog-upload-status/i);
+  assert.match(headers["Access-Control-Expose-Headers"], /(?:^|, )x-goog-upload-size(?:,|$)/i);
+  assert.match(headers["Access-Control-Expose-Headers"], /(?:^|, )x-goog-upload-size-received(?:,|$)/i);
+});

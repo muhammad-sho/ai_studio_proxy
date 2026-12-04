@@ -15,6 +15,7 @@ This repository is intentionally dependency-free. Keep Node.js built-ins, SQLite
 | Dashboard/admin API endpoints | `lib/admin-routes.js` | Changing setup, password recovery, keys, logs, statistics, or dashboard APIs |
 | Usage, key ordering, cooldowns, retention | `lib/usage.js` | Changing quota accounting or key selection |
 | Gemini forwarding, uploads, streams, models | `lib/gemini-proxy.js` | Changing upstream pass-through behavior or latency |
+| Gemini Live WebSocket relay | `lib/websocket-proxy.js` | Changing `/ws/*` upgrade, credential, or socket relay behavior |
 | Dashboard file loading, compression, and revalidation | `lib/dashboard-assets.js` | Changing dashboard static assets or their cache policy |
 | Dashboard UI | `dashboard/` | Changing presentation, lazy panel loading, or a panel controller |
 | Contract tests | `test/` | Adding a guard for a behavior or forwarding change |
@@ -32,6 +33,7 @@ This repository is intentionally dependency-free. Keep Node.js built-ins, SQLite
 | `lib/dashboard-assets.js` | `createDashboardAssets()` | Access pages plus authenticated dashboard assets, gzip, ETags, and private revalidation |
 | `lib/usage.js` | `createUsage()` | Pacific periods, selection statistics, cooldowns, retention, masking |
 | `lib/gemini-proxy.js` | `createGeminiProxy()` | Upstream forwarding, successful-response streaming, uploads, and model refresh |
+| `lib/websocket-proxy.js` | `createWebSocketProxy()` | Gemini Live `/ws/*` upgrade authentication, key substitution, and bidirectional raw socket relay |
 | `lib/admin-routes.js` | `createRequestHandler()` | Setup, login, dashboard APIs, key CRUD, route dispatch |
 
 Every module is initialized once by `server.js`. Modules receive dependencies as arguments; they must not import the bootstrap file or reach into another module's private state.
@@ -40,10 +42,10 @@ Dashboard modules follow the same boundary: `dashboard/pages/` holds setup, sign
 
 ## Public contract
 
-- Admin routes stay on `ADMIN_PORT`; Gemini-compatible API and upload routes stay on `API_PORT`; `/health` stays on both.
+- Admin routes stay on `ADMIN_PORT`; Gemini-compatible API, upload, and `/ws/*` WebSocket routes stay on `API_PORT`; `/health` stays on both.
 - The standard Compose deployment has fixed ports and a fixed `./volumes` data location. Preserve cookie names, local-storage names, API paths, methods, and response properties.
-- Every HTTP proxy request uses exactly one selected Gemini key. Native Gemini routes use `x-goog-api-key`; OpenAI-compatible routes use Bearer authentication. Do not add retries, fallback attempts, or request/response rewriting.
-- Usage stays permanently retained, including after keys are deleted. Request logs remain separately retained under their existing policy.
+- Every HTTP proxy request uses exactly one selected Gemini key. Native Gemini routes use `x-goog-api-key`; OpenAI-compatible routes use Bearer authentication. Do not add retries, fallback attempts, or request/response rewriting beyond rewriting the returned `x-goog-upload-url` origin.
+- Usage is retained indefinitely, including after keys are deleted, unless an administrator explicitly deletes usage history. Request logs remain separately retained under their existing policy.
 - Dashboard assets and admin endpoints require a valid dashboard session. State-changing admin requests also require CSRF validation.
 
 ## Request flow

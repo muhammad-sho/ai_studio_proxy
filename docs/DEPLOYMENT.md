@@ -14,6 +14,7 @@ It stores the SQLite database in `./volumes` on the host and exposes the dashboa
 ## Keep it safe
 
 - Terminate TLS at a reverse proxy.
+- When proxying API requests, preserve the public `Host` and set `X-Forwarded-Proto` (and `X-Forwarded-Host` if it differs). The API uses these headers to return resumable-upload URLs on the public origin.
 - Keep `./volumes` private and back it up regularly.
 
 ## Verify and operate

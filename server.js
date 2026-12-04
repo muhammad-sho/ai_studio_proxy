@@ -12,6 +12,7 @@ const { createDatabase } = require("./lib/database");
 const { createAuth } = require("./lib/auth");
 const { createUsage, routingBalanceScore } = require("./lib/usage");
 const { createGeminiProxy } = require("./lib/gemini-proxy");
+const { createWebSocketProxy } = require("./lib/websocket-proxy");
 const { createRequestHandler } = require("./lib/admin-routes");
 
 const {
@@ -56,11 +57,14 @@ const {
   setCooldownUntil, setCooldown, nextPacificReset,
 } = createUsage({ prep, log, dbg, maskKey, LOG_BODY_MAX_BYTES, MAX_LOG_ENTRIES });
 const { handleGeminiPassthrough, handleModelsList } = createGeminiProxy({
-  https, crypto, db, prep, log, dbg, maskKey, json, readBody, requestPath, statsModelName,
+  https, zlib, crypto, db, prep, log, dbg, maskKey, json, readBody, requestPath, statsModelName,
   REQUEST_TIMEOUT_MS, MAX_RESPONSE_BYTES, TRANSIENT_COOLDOWN_SECONDS, LOG_BODY_MAX_BYTES,
   poolKeys, pacificDayStart, resolveClientKey, clientAddress,
   maskSecrets, clipBody, upstreamErrorPayload, errorCodeFromPayload, recordLog,
   recordUsageRow, setCooldown, setCooldownUntil, nextPacificReset, isOpenAiCompatibilityRoute, classifyRoute,
+});
+const websocketProxy = createWebSocketProxy({
+  https, requestPath, resolveClientKey, poolKeys, maskKey, log, REQUEST_TIMEOUT_MS,
 });
 const { handleRequest } = createRequestHandler({
   crypto, db, prep, log, dbg, maskKey, json, securityHeaders, readBody, MAX_BODY_BYTES, SESSION_TTL_MS, REMEMBER_ME_TTL_MS,
@@ -103,6 +107,9 @@ function makeServer(family) {
     log("error", "Boot", `cannot start server on ${family === "admin" ? `admin port ${ADMIN_PORT}` : `api port ${API_PORT}`}: ${error.message}`);
     process.exit(1);
   });
+  if (family === "api") {
+    server.on("upgrade", (request, socket, head) => websocketProxy.handleUpgrade(request, socket, head));
+  }
   server.on("connection", (socket) => {
     openSockets.add(socket);
     socket.on("close", () => openSockets.delete(socket));

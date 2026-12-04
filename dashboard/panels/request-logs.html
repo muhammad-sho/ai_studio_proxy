@@ -8,6 +8,7 @@
           <option value="success">Success</option>
           <option value="failed">Failed</option>
           <option value="rejected">Rejected</option>
+          <option value="aborted">Aborted</option>
         </select>
         <input id="logSearch" class="form-input" style="flex:1;min-width:160px" placeholder="Search model, request type, key label, status code..." oninput="clearTimeout(window.__logTimer);window.__logTimer=setTimeout(loadLogs,300)">
         <button type="button" class="btn-primary" onclick="loadLogs()">Refresh</button>

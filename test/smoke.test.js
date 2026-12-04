@@ -178,6 +178,17 @@ test("reads authenticated proxy request bodies before upstream selection", async
   assert.match(proxied.body, /No Gemini API keys/);
 });
 
+test("rejects non-object admin JSON bodies without a server error", async () => {
+  for (const body of ["null", "[]", "\"text\"", "{"]) {
+    const response = await request(adminPort, "/api/admin/client-keys", {
+      method: "POST",
+      headers: { cookie: adminCookie, "x-csrf-token": csrfToken, "content-type": "application/json" },
+      body,
+    });
+    assert.equal(response.status, 400, `body ${body}`);
+  }
+});
+
 test("records rejected model discovery without routing or usage", async () => {
   const rejected = await request(apiPort, "/v1/models", {
     headers: { authorization: "Bearer invalid-client-key" },

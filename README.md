@@ -54,6 +54,12 @@ Add your Gemini API keys and create a client key.
 
 That's it.
 
+For internet-facing deployments, complete setup before exposing the ports and terminate TLS at a reverse proxy. See the [deployment guide](docs/DEPLOYMENT.md) for TLS, backup, and upgrade guidance.
+
+### Configuration
+
+The service reads optional environment variables at startup, including `ADMIN_PORT`, `API_PORT`, `DB_PATH`, `CORS_ORIGIN`, `TRUST_PROXY`, `DEBUG`, `REQUEST_TIMEOUT_MS`, `MAX_BODY_BYTES`, `MAX_RESPONSE_BYTES`, `REMEMBER_ME_TTL_MS`, `LOG_BODY_MAX_BYTES`, and `MAX_LOG_ENTRIES`. Set them in the container or Compose environment before starting. The service does not load `.env` files itself.
+
 ---
 
 ## Use It Like the Gemini API
@@ -109,7 +115,7 @@ const client = new OpenAI({
 });
 ```
 
-OpenAI-compatible HTTP requests use `Authorization: Bearer YOUR_CLIENT_KEY`. The proxy replaces it with the selected Gemini key in the same format, while preserving the method, query, and body. Explicit `/v*/openai/` routes keep their path; standard `/v1/...` aliases are mapped to Google's compatibility path. Gemini Live WebSocket connections are intentionally not proxied.
+OpenAI-compatible HTTP requests use `Authorization: Bearer YOUR_CLIENT_KEY`. The proxy replaces it with the selected Gemini key in the same format, while preserving the method, query, and body. Explicit `/v*/openai/` routes keep their path; standard `/v1/...` aliases are mapped to Google's compatibility path. Gemini Live WebSockets under `/ws/` are transparently relayed with the same proxy-client authentication and selected Gemini key; `access_token` or `Authorization: Token` for constrained Live sessions is preserved.
 
 For clients that build the standard OpenAI paths directly under `/v1/`, the proxy also accepts `/v1/chat/completions`, `/v1/embeddings`, `/v1/images/generations`, supported audio/file/batch paths, and Bearer-authenticated `/v1/models`. These aliases are mapped to Google's `/v1beta/openai/` routes. Native Gemini requests using `x-goog-api-key` keep their original paths.
 
@@ -123,7 +129,7 @@ This balances usage across your keys.
 
 ### Cooldowns
 
-* **429 / 5xx:** key is paused for 60 seconds
+* **401 / 408 / 429 / 500 / 502 / 503 / 504 and network failures:** key is paused for 60 seconds
 * **Daily quota exceeded:** key is paused until midnight Pacific
 
 Usage is counted **per model**, matching Google's model-specific usage limits.

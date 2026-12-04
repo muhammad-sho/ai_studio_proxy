@@ -116,7 +116,7 @@
     box.innerHTML = `<div class="key-alert-head">Your new client key</div>
       <div style="font-size:12px;color:var(--text-dim)">Copy it now or at any time from the Client Keys tab.</div>
       <code class="key-alert-code">${esc(key)}</code>
-      <button class="btn-tbl" onclick="copyText('${esc(key)}',this)">Copy Key</button>`;
+      <button class="btn-tbl" data-key="${esc(key)}" onclick="copyText(this.dataset.key,this)">Copy Key</button>`;
   }
 
   function render(data) {
@@ -192,7 +192,7 @@
 
     // Header row with numbered key columns (hover/click reveals the key)
     const headerHtml = ['<th>Model</th>'].concat(usedKeys.map((id, i) =>
-      `<th class="keynum" title="${esc(keyLabels[id])} · ${esc(keyMasks[id])}" onclick="showKeyTip(event, '${esc(`${i + 1} = ${keyLabels[id]} (${keyMasks[id]})`)}')">${i + 1}</th>`
+      `<th class="keynum" title="${esc(keyLabels[id])} · ${esc(keyMasks[id])}" data-tip="${esc(`${i + 1} = ${keyLabels[id]} (${keyMasks[id]})`)}" onclick="showKeyTip(event, this.dataset.tip)">${i + 1}</th>`
     )).join('');
 
     // Data rows
@@ -482,7 +482,10 @@
 
   function statsSortValue(row, key) {
     if (key === 'requests') return Number(row.total) || 0;
-    if (key === 'latency') return Number.isFinite(Number(row.average_latency_ms)) ? Number(row.average_latency_ms) : null;
+    if (key === 'latency') {
+      if (row.average_latency_ms === null || row.average_latency_ms === undefined || row.average_latency_ms === '') return null;
+      return Number.isFinite(Number(row.average_latency_ms)) ? Number(row.average_latency_ms) : null;
+    }
     if (key === 'successRate') {
       const total = Number(row.total) || 0;
       return total ? (Number(row.success) || 0) / total : null;
@@ -505,11 +508,13 @@
     target.innerHTML = sorted.length ? sorted.map(m => {
       const reasons = (statsFailuresByModel[m.model] || [])
         .map(f => `<span class="status-tag tag-off" style="margin:2px" title="${esc(f.code)}">${esc(f.code)} &times;${f.n}</span>`).join(' ') || '—';
-      const latency = Number.isFinite(Number(m.average_latency_ms)) ? `${Math.round(Number(m.average_latency_ms))} ms` : '—';
+      const latencyValue = m.average_latency_ms === null || m.average_latency_ms === undefined || m.average_latency_ms === ''
+        ? null : Number(m.average_latency_ms);
+      const latency = Number.isFinite(latencyValue) ? `${Math.round(latencyValue)} ms` : '—';
       const total = Number(m.total) || 0;
       const successRate = total ? `${Math.round(100 * (Number(m.success) || 0) / total)}%` : '—';
       return `<tr><td><strong>${esc(m.model)}</strong></td><td>${total}</td><td>${m.success}</td><td>${m.failed}</td><td>${successRate}</td><td>${latency}</td><td>${reasons}</td></tr>`;
-    }).join('') : '<tr><td colspan="6" class="empty-notice">No requests recorded in this period.</td></tr>';
+    }).join('') : '<tr><td colspan="7" class="empty-notice">No requests recorded in this period.</td></tr>';
     for (const [key, id] of Object.entries({ requests: 'statsSortRequests', latency: 'statsSortLatency', successRate: 'statsSortSuccessRate' })) {
       const indicator = document.getElementById(id);
       if (indicator) indicator.textContent = statsSort.key === key ? (statsSort.direction === 'asc' ? '↑' : '↓') : '↕';
@@ -572,7 +577,7 @@
         : `<input type="text" id="editKeyValue" class="form-input" placeholder="Paste a new Gemini API key" style="width:100%;margin-bottom:12px">`}
       <div style="display:flex;gap:8px;margin-top:6px">
         <button type="button" class="btn-tbl" onclick="saveEditKey(${isClient}, ${id})">Save</button>
-        <button type="button" class="btn-tbl" onclick="openKeyModal(${isClient ? "'client'" : "'gemini'"}, ${id}, '${esc(currentLabel)}', '')">Cancel</button>
+        <button type="button" class="btn-tbl" data-label="${esc(currentLabel)}" onclick="openKeyModal(${isClient ? "'client'" : "'gemini'"}, ${id}, this.dataset.label, '')">Cancel</button>
       </div>`;
     document.getElementById('keyModalTitle').textContent = isClient ? 'Edit Client Key' : 'Edit Gemini Key';
   }
@@ -683,5 +688,9 @@
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden && POLLED_PANELS.has(activePanel)) void load();
     });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && window.closeLogModal) window.closeLogModal(); });
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if (window.closeLogModal) window.closeLogModal();
+      closeKeyModal();
+    });
   })();
