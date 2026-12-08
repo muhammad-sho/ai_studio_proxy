@@ -147,6 +147,50 @@ test("inspects deflate and brotli error bodies without altering the relayed byte
 });
 
 
+test("inspects raw deflate without altering the relayed bytes", async () => {
+  const payload = JSON.stringify({ error: { status: "RESOURCE_EXHAUSTED" } });
+  const compressed = zlib.deflateRawSync(payload);
+  const proxy = proxyFor(429, { "content-type": "application/json", "content-encoding": "deflate" }, compressed);
+  const result = await proxy.forwardToGemini(
+    { url: "/v1beta/models/test:generateContent", method: "POST", headers: {} },
+    Buffer.from("{}"), "gemini-key", { stream: true },
+  );
+  assert.deepEqual(result.body, compressed);
+  assert.equal(result.inspectionBody.toString(), payload);
+});
+
+test("decodes layered content encodings in reverse order without altering relayed bytes", async () => {
+  const payload = JSON.stringify({ error: { status: "RESOURCE_EXHAUSTED" } });
+  const inner = zlib.gzipSync(payload);
+  const compressed = zlib.brotliCompressSync(inner); // applied gzip, then brotli; Content-Encoding lists gzip, br
+  const proxy = proxyFor(429, { "content-type": "application/json", "content-encoding": "gzip, br" }, compressed);
+  const result = await proxy.forwardToGemini(
+    { url: "/v1beta/models/test:generateContent", method: "POST", headers: {} },
+    Buffer.from("{}"), "gemini-key", { stream: true },
+  );
+  assert.deepEqual(result.body, compressed);
+  assert.equal(result.inspectionBody.toString(), payload);
+});
+
+test("strips Connection-nominated hop-by-hop headers from HTTP requests", async () => {
+  const observed = {};
+  const proxy = proxyFor(200, {}, "", observed);
+  await proxy.forwardToGemini(
+    { url: "/v1beta/models/test:generateContent", method: "POST", headers: { connection: "X-Custom, keep-alive", "X-Custom": "secret", "X-Other": "ok" } },
+    Buffer.from("{}"), "gemini-key",
+  );
+  assert.equal(observed.options.headers["X-Custom"], undefined);
+  assert.equal(observed.options.headers["X-Other"], "ok");
+});
+
+test("strips Connection-nominated hop-by-hop headers from HTTP responses", async () => {
+  const proxy = proxyFor(200, { connection: "X-Custom", "x-custom": "secret", "x-other": "ok" }, "{}", {}, { poolKeys: () => [{ id: 7, api_key: "gemini-key" }] });
+  const response = { writableEnded: false, destroyed: false, writeHead(_status, headers) { this.headers = headers; }, end() {}, on() {} };
+  await proxy.handleModelsList({ url: "/v1beta/models", method: "GET", headers: {} }, response);
+  assert.equal(response.headers["x-custom"], undefined);
+  assert.equal(response.headers["x-other"], "ok");
+});
+
 test("uses Bearer authentication for OpenAI-compatible upstream routes", async () => {
   const observed = {};
   const proxy = proxyFor(200, { "content-type": "application/json", "content-length": "11" }, '{"ok":true}', observed);
@@ -345,6 +389,66 @@ function fakeErrorHttps(message) {
   };
 }
 
+test("spreads concurrent requests across least-used keys", async () => {
+  const selectedKeys = [];
+  const pendingResponses = [];
+  const upstream = {
+    request(options, callback) {
+      selectedKeys.push(options.headers["x-goog-api-key"]);
+      const request = new EventEmitter();
+      request.end = () => {
+        pendingResponses.push(() => {
+          const response = new EventEmitter();
+          response.statusCode = 200;
+          response.headers = { "content-type": "application/json" };
+          callback(response);
+          setImmediate(() => { response.emit("data", Buffer.from("{}")); response.emit("end"); });
+        });
+      };
+      request.destroy = () => {};
+      return request;
+    },
+  };
+  const keys = [{ id: 1, label: "one", api_key: "key-one" }, { id: 2, label: "two", api_key: "key-two" }];
+  const prep = (sql) => {
+    if (sql.includes("FROM api_keys")) return { all: () => keys.map((key) => ({ ...key })) };
+    if (sql.includes("FROM usage") || sql.includes("FROM model_key_state")) return { all: () => [] };
+    return { all: () => [], get: () => null, run: () => ({}) };
+  };
+  const proxy = createGeminiProxy({
+    https: upstream, zlib, crypto, db: { exec() {} }, prep,
+    log: () => {}, dbg: () => {}, maskKey: () => "masked...", json: () => {},
+    readBody: async () => Buffer.from("{}"), requestPath: () => "/v1beta/models/gemini-test:generateContent",
+    statsModelName: () => "gemini-test", REQUEST_TIMEOUT_MS: 1_000, MAX_RESPONSE_BYTES: 4_096,
+    TRANSIENT_COOLDOWN_SECONDS: 60, LOG_BODY_MAX_BYTES: 512, poolKeys: () => keys,
+    pacificDayStart: () => 0, resolveClientKey: () => ({ id: 3 }), clientAddress: () => "test",
+    maskSecrets: (value) => value, clipBody: (value) => String(value), upstreamErrorPayload: () => null,
+    errorCodeFromPayload: () => null, recordLog: () => {}, recordUsageRow: () => {},
+    setCooldown: () => {}, setCooldownUntil: () => {}, nextPacificReset: () => 0,
+    isOpenAiCompatibilityRoute: () => false,
+    classifyRoute: () => ({ kind: "inference", model: "gemini-test", statsModel: "gemini-test", logModel: "gemini-test", trackUsage: true }),
+  });
+  function response() {
+    return { writableEnded: false, destroyed: false, writeHead() {}, write() { return true; }, end() {}, destroy() {}, on() {} };
+  }
+  function invoke() {
+    return proxy.handleGeminiPassthrough(
+      { url: "/v1beta/models/gemini-test:generateContent", method: "POST", headers: {} },
+      response(), "gemini-test", "generateContent",
+    );
+  }
+
+  const first = invoke();
+  const second = invoke();
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(pendingResponses.length, 2);
+  for (const respond of pendingResponses.splice(0)) respond();
+  await Promise.all([first, second]);
+
+  assert.deepEqual(new Set(selectedKeys), new Set(["key-one", "key-two"]));
+});
+
 test("classifies a gzipped daily-quota error until Pacific midnight", async () => {
   const payload = JSON.stringify({
     error: {
@@ -375,6 +479,50 @@ test("classifies a gzipped daily-quota error until Pacific midnight", async () =
   const log = inserts.find((entry) => entry.table === "request_logs");
   assert.equal(log.args[6], "failed");
   assert.equal(log.args[7], "RESOURCE_EXHAUSTED");
+});
+
+test("benches a metered key after Google reports API_KEY_INVALID in error details", async () => {
+  const payload = JSON.stringify({
+    error: {
+      code: 400,
+      message: "API key not valid. Please pass a valid API key.",
+      status: "INVALID_ARGUMENT",
+      details: [
+        {
+          "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+          reason: "API_KEY_INVALID",
+          domain: "googleapis.com",
+          metadata: { service: "generativelanguage.googleapis.com" },
+        },
+        {
+          "@type": "type.googleapis.com/google.rpc.LocalizedMessage",
+          locale: "en-US",
+          message: "API key not valid. Please pass a valid API key.",
+        },
+      ],
+    },
+  });
+  const { proxy, response, inserts } = passthroughHarness(fakeHttps(400, {
+    "content-type": "application/json",
+  }, payload));
+  const before = Date.now();
+  await proxy.handleGeminiPassthrough(
+    { url: "/v1beta/decisions", method: "POST", headers: { "content-type": "application/json" } },
+    response,
+    null,
+    null,
+  );
+  const after = Date.now();
+
+  assert.equal(response.status, 400);
+  assert.equal(response.body.toString(), payload);
+  const cooldown = inserts.find((entry) => entry.table === "model_key_state");
+  assert.equal(cooldown.args[0], "gemini-test");
+  assert.equal(cooldown.args[1], 7);
+  assert.ok(cooldown.args[2] >= before + 60_000 && cooldown.args[2] <= after + 60_000);
+  assert.equal(cooldown.args[3], "invalid_key");
+  const usage = inserts.find((entry) => entry.table === "usage");
+  assert.equal(usage.args[7], "INVALID_ARGUMENT");
 });
 
 test("records an upstream stream error as failed instead of success", async () => {

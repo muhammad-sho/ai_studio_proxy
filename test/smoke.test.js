@@ -178,6 +178,29 @@ test("reads authenticated proxy request bodies before upstream selection", async
   assert.match(proxied.body, /No Gemini API keys/);
 });
 
+test("forwards explicit OPTIONS but reserves preflight for local CORS handling", async () => {
+  const createClient = await request(adminPort, "/api/admin/client-keys", {
+    method: "POST",
+    headers: { cookie: adminCookie, "x-csrf-token": csrfToken, "content-type": "application/json" },
+    body: JSON.stringify({ label: "OPTIONS test" }),
+  });
+  assert.equal(createClient.status, 201);
+  const clientApiKey = JSON.parse(createClient.body).clientApiKey;
+  const pathName = "/v1beta/models/gemini-test:generateContent";
+  const clientHeaders = { "x-goog-api-key": clientApiKey };
+
+  const explicit = await request(apiPort, pathName, { method: "OPTIONS", headers: clientHeaders });
+  assert.equal(explicit.status, 503);
+  assert.match(explicit.body, /No Gemini API keys/);
+
+  const preflight = await request(apiPort, pathName, {
+    method: "OPTIONS",
+    headers: { ...clientHeaders, origin: "https://example.test", "access-control-request-method": "POST" },
+  });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.body, "");
+});
+
 test("rejects non-object admin JSON bodies without a server error", async () => {
   for (const body of ["null", "[]", "\"text\"", "{"]) {
     const response = await request(adminPort, "/api/admin/client-keys", {
@@ -448,6 +471,36 @@ test("supports opt-in persistent sign-in with a remember-me cookie", async () =>
   const staleDashboard = await request(adminPort, "/", { headers: { cookie: rememberCookie } });
   assert.equal(staleDashboard.status, 200);
   assert.match(staleDashboard.body, /Forgot password/);
+});
+
+test("remember-me restore replaces expired session and CSRF cookies for immediate mutations", async () => {
+  const login = await request(adminPort, "/login", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: "username=admin&password=replacement123&rememberMe=1",
+  });
+  assert.equal(login.status, 302);
+  const rememberCookie = login.headers["set-cookie"].map((value) => value.split(";")[0])
+    .find((pair) => pair.startsWith("ai_studio_proxy_remember="));
+  assert.ok(rememberCookie);
+
+  const restored = await request(adminPort, "/", {
+    headers: { cookie: `ai_studio_proxy_dashboard=old; ai_studio_proxy_csrf=old; ${rememberCookie}` },
+  });
+  assert.equal(restored.status, 200);
+  const freshPairs = restored.headers["set-cookie"].map((value) => value.split(";")[0]);
+  const freshCsrf = freshPairs.find((pair) => pair.startsWith("ai_studio_proxy_csrf="))
+    ?.slice("ai_studio_proxy_csrf=".length);
+  assert.ok(freshCsrf);
+  assert.notEqual(freshCsrf, "old");
+  const cookie = [...freshPairs, rememberCookie].join("; ");
+
+  const mutation = await request(adminPort, "/api/admin/cooldowns/clear", {
+    method: "POST",
+    headers: { cookie, "x-csrf-token": freshCsrf, "content-type": "application/json" },
+    body: "{}",
+  });
+  assert.equal(mutation.status, 200);
 });
 
 test("filters key usage by a specific from-date period", async () => {

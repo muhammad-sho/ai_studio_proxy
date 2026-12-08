@@ -87,3 +87,36 @@ test("only recognized model actions are metered", () => {
   assert.equal(unsupported.trackUsage, false);
   assert.equal(unsupported.statsModel, null);
 });
+
+test("meters Decisions API requests by their body model", () => {
+  const body = Buffer.from(JSON.stringify({
+    model: "gemini-decision-1",
+    input: "Customer message: Hi",
+    questions: { needs_billing_refund: { type: "noul", instructions: "Determine whether a refund is requested." } },
+  }));
+  for (const pathname of ["/v1beta/decisions", "/v1/decisions", "/v1alpha/decisions"]) {
+    const route = classifyRoute(pathname, "POST", null, null, body);
+    assert.equal(route.kind, "inference", pathname);
+    assert.equal(route.model, "gemini-decision-1", pathname);
+    assert.equal(route.statsModel, "gemini-decision-1", pathname);
+    assert.equal(route.trackUsage, true, pathname);
+  }
+
+  const missingModel = classifyRoute("/v1beta/decisions", "POST", null, null, Buffer.from("{}"));
+  assert.equal(missingModel.kind, "passthrough");
+  assert.equal(missingModel.trackUsage, false);
+  assert.equal(missingModel.logModel, "[unidentified inference]");
+});
+
+test("meters batchGenerateContent as one inference request", () => {
+  const route = classifyRoute(
+    "/v1beta/models/gemini-test:batchGenerateContent",
+    "POST",
+    "gemini-test",
+    "batchGenerateContent",
+    Buffer.from("{}"),
+  );
+  assert.equal(route.kind, "inference");
+  assert.equal(route.trackUsage, true);
+  assert.equal(route.statsModel, "gemini-test");
+});

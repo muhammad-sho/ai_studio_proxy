@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
-const { test } = require("node:test");
+const { test, mock } = require("node:test");
 const { createAuth } = require("../lib/auth");
 const { isOpenAiCompatibilityRoute } = require("../lib/routing");
 
@@ -17,6 +17,29 @@ function authFor(clientKey) {
     isOpenAiCompatibilityRoute,
   });
 }
+
+test("keeps per-address rate limiting isolated and prunes expired entries for every address", () => {
+  const auth = authFor("proxy-client-key");
+  for (let i = 0; i < 1000; i += 1) auth.recordLoginFailure(`attacker-${i}`);
+  assert.equal(auth.rateLimited("owner"), false);
+
+  mock.timers.enable({ now: Date.now() });
+  try {
+    mock.timers.tick(16 * 60 * 1000);
+    assert.equal(auth.rateLimited("owner"), false);
+    assert.equal(auth.rateLimited("attacker-0"), false);
+  } finally { mock.timers.reset(); }
+});
+
+test("reserves concurrent login slots per address without rejecting unrelated addresses", () => {
+  const auth = authFor("proxy-client-key");
+  for (let i = 0; i < 10; i += 1) assert.equal(auth.reserveLoginAttempt("shared"), true);
+  assert.equal(auth.reserveLoginAttempt("shared"), false);
+  assert.equal(auth.reserveLoginAttempt("owner"), true);
+  for (let i = 0; i < 10; i += 1) auth.cancelLoginAttempt("shared");
+  auth.cancelLoginAttempt("owner");
+  assert.equal(auth.reserveLoginAttempt("shared"), true);
+});
 
 test("accepts a proxy client key from OpenAI Bearer authentication only on OpenAI routes", () => {
   const auth = authFor("proxy-client-key");

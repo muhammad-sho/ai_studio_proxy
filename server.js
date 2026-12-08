@@ -18,7 +18,7 @@ const { createRequestHandler } = require("./lib/admin-routes");
 const {
   ADMIN_PORT, API_PORT, DB_PATH, REQUEST_TIMEOUT_MS, MAX_BODY_BYTES, MAX_RESPONSE_BYTES,
   TRANSIENT_COOLDOWN_SECONDS, LOG_BODY_MAX_BYTES, MAX_LOG_ENTRIES,
-  SESSION_TTL_MS, REMEMBER_ME_TTL_MS, TRUST_PROXY, DEBUG, CORS_ORIGIN,
+  SESSION_TTL_MS, REMEMBER_ME_TTL_MS, TRUST_PROXY, DEBUG, CORS_ORIGIN, SETUP_TOKEN,
 } = loadConfig();
 const COOKIE_SESSION = "ai_studio_proxy_dashboard";
 const COOKIE_CSRF = "ai_studio_proxy_csrf";
@@ -41,7 +41,7 @@ const { json, securityHeaders, readBody } = createHttpHelpers({
 const { accessPage, sendDashboard, serveDashboardAsset } = createDashboardAssets({ fs, zlib, json });
 const {
   hashValue, dashboardSessionValid, csrfValid, resolveClientKey, localKeyIsValid, clientAddress,
-  rateLimited, recordLoginFailure, clearLoginFailures, hasAdmin, passwordDigest, passwordValid,
+  rateLimited, reserveLoginAttempt, completeLoginAttempt, cancelLoginAttempt, recordLoginFailure, clearLoginFailures, hasAdmin, passwordDigest, passwordValid,
   createPasswordResetCode, passwordResetCodeActive, storePasswordResetCode, passwordResetCodeValid,
   consumePasswordResetCode, createSession, destroySession, destroyAllSessions, pruneExpiredSessions,
   cookieValue, rememberMeRequested, createRememberToken, rememberUserIdForToken,
@@ -67,9 +67,10 @@ const websocketProxy = createWebSocketProxy({
   https, requestPath, resolveClientKey, poolKeys, maskKey, log, REQUEST_TIMEOUT_MS,
 });
 const { handleRequest } = createRequestHandler({
-  crypto, db, prep, log, dbg, maskKey, json, securityHeaders, readBody, MAX_BODY_BYTES, SESSION_TTL_MS, REMEMBER_ME_TTL_MS,
+  crypto, db, prep, log, dbg, maskKey, json, securityHeaders, readBody, MAX_BODY_BYTES, SESSION_TTL_MS, REMEMBER_ME_TTL_MS, SETUP_TOKEN,
   parseApiRoute, parseUploadRoute,
   dashboardSessionValid, csrfValid, localKeyIsValid, clientAddress, rateLimited,
+  reserveLoginAttempt, completeLoginAttempt, cancelLoginAttempt,
   passwordDigest, passwordValid, createPasswordResetCode, passwordResetCodeActive, storePasswordResetCode,
   passwordResetCodeValid, consumePasswordResetCode, recordLoginFailure, clearLoginFailures,
   hasAdmin, createSession, destroySession, destroyAllSessions,
@@ -108,7 +109,11 @@ function makeServer(family) {
     process.exit(1);
   });
   if (family === "api") {
-    server.on("upgrade", (request, socket, head) => websocketProxy.handleUpgrade(request, socket, head));
+    server.on("upgrade", (request, socket, head) => {
+      try { websocketProxy.handleUpgrade(request, socket, head); } catch {
+        try { socket.destroy(); } catch {}
+      }
+    });
   }
   server.on("connection", (socket) => {
     openSockets.add(socket);

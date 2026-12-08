@@ -111,7 +111,9 @@
           ${summary('Result', `${resultTag(l)}${l.error_code ? ` · ${esc(l.error_code)}` : ''}`)}
           ${summary('Trace', `<code style="font-family:'JetBrains Mono',monospace">${esc((l.trace_id || '').slice(0, 8)) || '—'}</code> <span style="color:var(--text-muted);font-size:11px">(search this ID in the proxy logs)</span>`)}
         </dl>
-        ${timelineHtml(l.events)}`;
+        ${timelineHtml(l.events)}
+        ${l.request_body ? `<h3>Request payload</h3><pre class="payload">${esc(prettyPayload(l.request_body))}</pre>` : ''}
+        ${l.response_body ? `<h3>Response payload</h3><pre class="payload">${esc(prettyPayload(l.response_body))}</pre>` : ''}`;
       document.getElementById('logModal').style.display = 'flex';
     } catch (err) { console.error(err); }
   }

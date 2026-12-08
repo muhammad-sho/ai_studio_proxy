@@ -54,11 +54,11 @@ Add your Gemini API keys and create a client key.
 
 That's it.
 
-For internet-facing deployments, complete setup before exposing the ports and terminate TLS at a reverse proxy. See the [deployment guide](docs/DEPLOYMENT.md) for TLS, backup, and upgrade guidance.
+For internet-facing deployments, complete setup before exposing the ports (or set `SETUP_TOKEN` before starting) and terminate TLS at a reverse proxy. See the [deployment guide](docs/DEPLOYMENT.md) for TLS, backup, and upgrade guidance.
 
 ### Configuration
 
-The service reads optional environment variables at startup, including `ADMIN_PORT`, `API_PORT`, `DB_PATH`, `CORS_ORIGIN`, `TRUST_PROXY`, `DEBUG`, `REQUEST_TIMEOUT_MS`, `MAX_BODY_BYTES`, `MAX_RESPONSE_BYTES`, `REMEMBER_ME_TTL_MS`, `LOG_BODY_MAX_BYTES`, and `MAX_LOG_ENTRIES`. Set them in the container or Compose environment before starting. The service does not load `.env` files itself.
+The service reads optional environment variables at startup, including `ADMIN_PORT`, `API_PORT`, `DB_PATH`, `CORS_ORIGIN`, `TRUST_PROXY`, `DEBUG`, `REQUEST_TIMEOUT_MS`, `MAX_BODY_BYTES`, `MAX_RESPONSE_BYTES`, `REMEMBER_ME_TTL_MS`, `LOG_BODY_MAX_BYTES`, `MAX_LOG_ENTRIES`, and `SETUP_TOKEN`. Set them in the container or Compose environment before starting. The service does not load `.env` files itself.
 
 ---
 
@@ -123,13 +123,13 @@ For clients that build the standard OpenAI paths directly under `/v1/`, the prox
 
 ## Key Selection
 
-For each model, the proxy selects the Gemini API key with the **lowest successful request count for that model today**.
+For each model, ready keys are preferred over keys in cooldown. Among ready keys, the proxy selects the key with the **lowest successful request count for that model today plus in-flight requests**, breaking ties by key ID. If every key is cooling down, the key whose cooldown expires soonest is selected. No retry or fallback occurs if that key fails.
 
 This balances usage across your keys.
 
 ### Cooldowns
 
-* **401 / 408 / 429 / 500 / 502 / 503 / 504 and network failures:** key is paused for 60 seconds
+* **401 / Google-reported invalid key / 408 / 429 / 500 / 502 / 503 / 504 and network failures:** key is paused for 60 seconds
 * **Daily quota exceeded:** key is paused until midnight Pacific
 
 Usage is counted **per model**, matching Google's model-specific usage limits.

@@ -10,6 +10,7 @@ This repository is intentionally dependency-free. Keep Node.js built-ins, SQLite
 | Runtime defaults, limits, and safe parsing | `lib/config.js` | Changing an internal runtime default or its validation |
 | SQLite schema, startup, statement cache | `lib/database.js` | Changing storage setup or fixed SQL ownership |
 | HTTP primitives and security headers | `lib/http.js` | Changing JSON responses, headers, body limits, aborted-body handling, or static HTTP behavior |
+| Connection-nominated header scrubbing | `lib/hop-by-hop.js` | Changing hop-by-hop header parsing shared by HTTP and WebSocket relays |
 | Dashboard login, password recovery, cookies, CSRF, client-key formats, rate limits | `lib/auth.js` | Changing dashboard or proxy authentication |
 | Route families and Gemini/OpenAI path parsing | `lib/routing.js` | Changing which port owns a path or credential format |
 | Dashboard/admin API endpoints | `lib/admin-routes.js` | Changing setup, password recovery, keys, logs, statistics, or dashboard APIs |
@@ -28,11 +29,12 @@ This repository is intentionally dependency-free. Keep Node.js built-ins, SQLite
 | `lib/config.js` | `loadConfig()` | Fixed runtime defaults, limits, and validated integer parsing |
 | `lib/database.js` | `createDatabase()` | SQLite instance, schema, prepared-statement cache |
 | `lib/http.js` | `createHttpHelpers()` | JSON output, security headers, bounded and abort-safe body reads |
+| `lib/hop-by-hop.js` | `connectionTokens()` | Parsing `Connection`-nominated hop-by-hop header names |
 | `lib/auth.js` | `createAuth()` | Sessions, password recovery, CSRF, client-key lookup, login throttling |
 | `lib/routing.js` | route parsing exports | Path parsing, port-family gate, OpenAI route classification, usage model naming |
 | `lib/dashboard-assets.js` | `createDashboardAssets()` | Access pages plus authenticated dashboard assets, gzip, ETags, and private revalidation |
 | `lib/usage.js` | `createUsage()` | Pacific periods, selection statistics, cooldowns, retention, masking |
-| `lib/gemini-proxy.js` | `createGeminiProxy()` | Upstream forwarding, successful-response streaming, uploads, and model refresh |
+| `lib/gemini-proxy.js` | `createGeminiProxy()` | Upstream forwarding, streaming, uploads, classification, cooldowns, usage/log recording, upload-URL rewriting, and live model discovery |
 | `lib/websocket-proxy.js` | `createWebSocketProxy()` | Gemini Live `/ws/*` upgrade authentication, key substitution, and bidirectional raw socket relay |
 | `lib/admin-routes.js` | `createRequestHandler()` | Setup, login, dashboard APIs, key CRUD, route dispatch |
 
@@ -44,7 +46,7 @@ Dashboard modules follow the same boundary: `dashboard/pages/` holds setup, sign
 
 - Admin routes stay on `ADMIN_PORT`; Gemini-compatible API, upload, and `/ws/*` WebSocket routes stay on `API_PORT`; `/health` stays on both.
 - The standard Compose deployment has fixed ports and a fixed `./volumes` data location. Preserve cookie names, local-storage names, API paths, methods, and response properties.
-- Every HTTP proxy request uses exactly one selected Gemini key. Native Gemini routes use `x-goog-api-key`; OpenAI-compatible routes use Bearer authentication. Do not add retries, fallback attempts, or request/response rewriting beyond rewriting the returned `x-goog-upload-url` origin.
+- Every HTTP proxy request uses exactly one selected Gemini key. Native Gemini routes use `x-goog-api-key`; OpenAI-compatible routes use Bearer authentication. Browser CORS preflight `OPTIONS` is local; explicit `OPTIONS` on proxy routes is forwarded. Do not add retries, fallback attempts, or request/response rewriting beyond rewriting the returned `x-goog-upload-url` origin.
 - Usage is retained indefinitely, including after keys are deleted, unless an administrator explicitly deletes usage history. Request logs remain separately retained under their existing policy.
 - Dashboard assets and admin endpoints require a valid dashboard session. State-changing admin requests also require CSRF validation.
 
