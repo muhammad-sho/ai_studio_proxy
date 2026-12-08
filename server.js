@@ -30,7 +30,10 @@ function log(level, category, message) {
   else console.log(line);
 }
 const dbg = (category, message) => { if (DEBUG) log("debug", category, message); };
-const maskKey = (key) => `${String(key || "").slice(0, 6)}...`;
+const maskKey = (key) => {
+  const value = String(key || "");
+  return value.length > 12 ? `${value.slice(0, 6)}...` : "***";
+};
 
 const { db, prep } = createDatabase({ DatabaseSync, dbPath: DB_PATH, fs });
 

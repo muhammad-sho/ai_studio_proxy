@@ -83,6 +83,47 @@ test("masks known secrets before truncating request, response, and event payload
   db.close();
 });
 
+test("maskSecrets handles short, overlapping, and empty legacy secrets without leaking replacements", () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec(`
+    CREATE TABLE api_keys (api_key TEXT);
+    CREATE TABLE client_keys (key_text TEXT);
+    CREATE TABLE request_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER, model TEXT,
+      key_id INTEGER, key_label TEXT, key_masked TEXT, status INTEGER, outcome TEXT,
+      error_code TEXT, attempt INTEGER, trace_id TEXT, events TEXT, request_body TEXT, response_body TEXT
+    );
+    INSERT INTO api_keys VALUES ('abcd');
+    INSERT INTO api_keys VALUES ('abcde');
+    INSERT INTO api_keys VALUES ('ABCDEFGHIJ');
+    INSERT INTO api_keys VALUES ('ABCDEFGHIJKLMNOP');
+    INSERT INTO api_keys VALUES ('');
+    INSERT INTO client_keys VALUES ('');
+    INSERT INTO client_keys VALUES (NULL);
+  `);
+  const usage = createUsage({
+    prep: (sql) => db.prepare(sql), log: () => {}, dbg: () => {},
+    maskKey: (key) => `${key.slice(0, 6)}...`, LOG_BODY_MAX_BYTES: 1024, MAX_LOG_ENTRIES: 1000,
+  });
+  usage.invalidateSecretMaskCache();
+  usage.recordLog({
+    model: "masking-overlap-test", outcome: "failed", traceId: "trace", attempt: 1,
+    requestBody: "abcde abcd ABCDEFGHIJKLMNOP ABCDEFGHIJ",
+    responseBody: "abcde ABCDEFGHIJKLMNOP",
+    errorCode: "abcd",
+    events: [{ type: "test", detail: "abcde ABCDEFGHIJKLMNOP" }],
+  });
+  const row = db.prepare("SELECT events, request_body, response_body, error_code FROM request_logs ORDER BY id DESC LIMIT 1").get();
+  for (const secret of ["abcd", "abcde", "ABCDEFGHIJ", "ABCDEFGHIJKLMNOP"]) {
+    assert.equal(row.request_body.includes(secret), false, `request_body contains ${secret}`);
+    assert.equal(row.response_body.includes(secret), false, `response_body contains ${secret}`);
+    assert.equal(row.events.includes(secret), false, `events contains ${secret}`);
+    assert.equal(row.error_code.includes(secret), false, `error_code contains ${secret}`);
+  }
+  assert.equal(row.request_body.includes("abcd..."), false);
+  db.close();
+});
+
 test("keeps error logs for 7 days but trims success logs after 3 days", () => {
   const db = new DatabaseSync(":memory:");
   db.exec(`
